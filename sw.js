@@ -1,5 +1,5 @@
 /* Funcionamiento sin señal. Al subir una versión nueva de la app, cambiar el número V. */
-const V='terr-1.5.4';
+const V='terr-1.5.5';
 const SHELL=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
 const CDN=/^(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com)$/;
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});

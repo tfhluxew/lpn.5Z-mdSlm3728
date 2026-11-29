@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Territorios Las Piedras Norte · 1.5.4</title>
+<title>Territorios Las Piedras Norte · 1.5.5</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1F5C4A">
 <meta name="mobile-web-app-capable" content="yes">
@@ -140,7 +140,7 @@ details.row p{margin:8px 0 0}
 <script>
 /* ===== Datos base (editable desde la app) ===== */
 const KEY='terr_v0';
-const APP_VERSION='1.5.4';
+const APP_VERSION='1.5.5';
 const DATA_SCHEMA_VERSION=2;
 const DB_NAME='territorios_las_piedras_norte';
 const DB_VERSION=1;
@@ -299,11 +299,13 @@ function mesVista(){const b=new Date();
 /* ===== Acciones ===== */
 let vista='home',zsel=1,tsel=null,MODO='entera';
 const go=v=>{vista=v;tsel=null;UNDO=[];PINM=false;DEL=-1;render();window.scrollTo(0,0)};
-function setOv(k,v){const n=String(v||'').trim();if(n)S.over[k]=n;else delete S.over[k];ev('m');save();render()}
-function setZona(k,v){S.zover[k]=+v;ev('m');save();render()}
-function addExtra(d){S.extra.push({id:Date.now().toString(36),d,t:'17:00'});ev('w');save();render()}
-function quitarExtra(k){if(k.includes('|X'))S.extra=S.extra.filter(e=>e.d+'|X'+e.id!==k);else S.quit[k]=1;delete S.over[k];delete S.zover[k];delete S.tover[k];ev('d');save();render()}
-function setTv(k,campo,v){if(k.includes('|X')){const e=S.extra.find(x=>x.d+'|X'+x.id===k);if(e&&/^\d\d:\d\d$/.test(v)){e.t=v;ev('m');save();render()}return}
+/* El calendario de salidas solo lo editan los administradores; los integrantes lo ven en modo lectura. */
+const puedeEditarSalidas=()=>esAdmin((S.perfil||{}).rol);
+function setOv(k,v){if(!puedeEditarSalidas())return;const n=String(v||'').trim();if(n)S.over[k]=n;else delete S.over[k];ev('m');save();render()}
+function setZona(k,v){if(!puedeEditarSalidas())return;S.zover[k]=+v;ev('m');save();render()}
+function addExtra(d){if(!puedeEditarSalidas())return;S.extra.push({id:Date.now().toString(36),d,t:'17:00'});ev('w');save();render()}
+function quitarExtra(k){if(!puedeEditarSalidas())return;if(k.includes('|X'))S.extra=S.extra.filter(e=>e.d+'|X'+e.id!==k);else S.quit[k]=1;delete S.over[k];delete S.zover[k];delete S.tover[k];ev('d');save();render()}
+function setTv(k,campo,v){if(!puedeEditarSalidas())return;if(k.includes('|X')){const e=S.extra.find(x=>x.d+'|X'+x.id===k);if(e&&/^\d\d:\d\d$/.test(v)){e.t=v;ev('m');save();render()}return}
   const o=buscar(k);if(!o)return;const cur=S.tover[k]||{w:(o.f.getDay()+6)%7,t:fHora(o.f)};
   if(campo==='w')cur.w=+v;else{if(!/^\d\d:\d\d$/.test(v))return;cur.t=v}
   S.tover[k]=cur;ev('m');save();render()}
@@ -350,9 +352,13 @@ function mov(d){if(SM==='semana')SO=Math.max(0,SO+d);else MO=Math.max(0,MO+d);re
 function hoyV(){SO=0;MO=0;render()}
 function verSemanaDe(y,mo,d){SO=Math.round((lunes(new Date(y,mo,d))-lunes(new Date()))/(7*DIA));SM='semana';render();window.scrollTo(0,0)}
 const HORAS=(()=>{const a=[];for(let h=6;h<=22;h++)for(const m of [0,15,30,45]){if(h===22&&m)break;a.push(p(h)+':'+p(m))}return a})();
-function horaSel(o){const cur=fHora(o.f),l=HORAS.includes(cur)?HORAS:[...HORAS,cur].sort();
+function horaSel(o){if(!puedeEditarSalidas())return `<span class="who">Hora <b>${fHora(o.f)}</b></span>`;const cur=fHora(o.f),l=HORAS.includes(cur)?HORAS:[...HORAS,cur].sort();
   return `<label class="who">Hora<select aria-label="Hora de la salida" onchange="setTv('${o.k}','t',this.value)">${l.map(h=>`<option ${h===cur?'selected':''}>${h}</option>`).join('')}</select></label>`}
 function controlesSalida(o,nombres){
+  if(!puedeEditarSalidas()){
+    if(o.dom)return `<div class="bar">${horaSel(o)}<span class="who">Cada superintendente · cada grupo en su zona</span></div>`;
+    return `<div class="bar">${horaSel(o)}<span class="who">Conductor <b>${esc(o.c)}</b></span><span class="who">Zona <b>${o.z}</b></span></div>${o.p?`<span class="who">📍 ${esc(o.p)}</span>`:''}`;
+  }
   if(o.dom)return `<div class="bar">${horaSel(o)}<span class="who">Cada superintendente · cada grupo en su zona</span></div>`;
   return `<div class="bar">
     ${horaSel(o)}
@@ -369,9 +375,9 @@ function controlesSalida(o,nombres){
 function diaHtml(dd,l,nombres,conMes){
   const t=cap(dd.toLocaleDateString('es-UY',{weekday:'long'}))+' '+dd.getDate()+(conMes?' '+dd.toLocaleDateString('es-UY',{month:'short'}).replace('.',''):''),
     hue=Math.round(((dd.getDate()+dd.getMonth()*11)*137.508)%360),hoy=iso(dd)===iso(new Date())?' hoy':'',
-    add=`<button class="b" onclick="addExtra('${iso(dd)}')">+ Añadir</button>`;
-  if(!l.length)return `<div class="row dc${hoy}" style="--h:${hue}"><div class="when">${t}</div><div class="who" style="margin-top:5px">Sin programar</div><div class="bar">${add}</div></div>`;
-  return l.map(o=>`<div class="row dc${hoy}" style="--h:${hue}"><div class="when">${t}</div>${controlesSalida(o,nombres)}<div class="bar">${add}<button class="b" onclick="quitarExtra('${o.k}')">Quitar</button></div></div>`).join('');
+    ed=puedeEditarSalidas(),add=ed?`<button class="b" onclick="addExtra('${iso(dd)}')">+ Añadir</button>`:'';
+  if(!l.length)return `<div class="row dc${hoy}" style="--h:${hue}"><div class="when">${t}</div><div class="who" style="margin-top:5px">Sin programar</div>${ed?`<div class="bar">${add}</div>`:''}</div>`;
+  return l.map(o=>`<div class="row dc${hoy}" style="--h:${hue}"><div class="when">${t}</div>${controlesSalida(o,nombres)}${ed?`<div class="bar">${add}<button class="b" onclick="quitarExtra('${o.k}')">Quitar</button></div>`:''}</div>`).join('');
 }
 function semanaHtml(nombres){
   const m=addD(lunes(new Date()),7*SO),sl=salidas(m);let h='';
@@ -395,6 +401,7 @@ function salidasV(){
   titulo=SM==='semana'?(SO===0?'Esta semana · ':'')+'Semana del '+fCorto(m)+' al '+fCorto(addD(m,6)):cap(f.toLocaleDateString('es-UY',{month:'long',year:'numeric'})),
   off=SM==='semana'?SO:MO;
   return `<button class="back" onclick="go('home')">← Inicio</button><h2 style="display:flex;align-items:center;gap:10px">Salidas y conductores <button class="b" aria-label="Ayuda" onclick="HSAL=!HSAL;render()" style="padding:4px 12px;border-radius:99px">?</button></h2>
+  ${puedeEditarSalidas()?'':'<p class="usage-note">El calendario es solo de lectura. Lo arma un administrador y se recibe con la actualización general.</p>'}
   ${(!horarioSL().length&&!horarioDom())?'<p class="usage-note">Todavía no hay salidas cargadas. Un administrador carga el horario en Más → Mi perfil, o se recibe con la actualización general.</p>':(nombres.length?'':'<p class="usage-note">Todavía no hay conductores cargados. Un administrador los carga en Más → Mi perfil, o se reciben con la actualización general.</p>')}
   ${HSAL?`<div class="row">${AYSAL}<div class="bar"><button class="b" onclick="irAyuda('salidas')">Ver toda la ayuda</button></div></div>`:''}
   <div class="bar" style="margin:0 0 8px"><button class="b${SM==='semana'?' p':''}" onclick="setSM('semana')">Semana</button><button class="b${SM==='mes'?' p':''}" onclick="setSM('mes')">Mes</button>${off?'<button class="b" onclick="hoyV()">Hoy</button>':''}</div>
