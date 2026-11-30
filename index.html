@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Territorios Las Piedras Norte · 1.5.5</title>
+<title>Territorios Las Piedras Norte · 1.5.6</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1F5C4A">
 <meta name="mobile-web-app-capable" content="yes">
@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="Territorios">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css'">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" onerror="this.onerror=null;this.removeAttribute('integrity');this.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css'">
 <style>
 :root{--bg:#EDF1F0;--ink:#13241F;--mut:#4A5E58;--sf:#fff;--ln:#C5D1CD;--t1:#1F5C4A;--t2:#274C77;--t3:#F0B429;--on3:#13241F;--hi:#FFF3CF;--bad:#A3341F}
 @media(prefers-color-scheme:dark){:root{--bg:#0E1815;--ink:#E7EEEB;--mut:#9DB3AC;--sf:#16251F;--ln:#2A3F37;--t1:#2B7A61;--t2:#3A66A0;--t3:#E3A91F;--hi:#3A3216;--bad:#E58A76}}
@@ -136,11 +136,11 @@ details.row p{margin:8px 0 0}
 </head>
 <body>
 <div id="app"></div>
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';document.head.appendChild(s)"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';document.head.appendChild(s)"></script>
 <script>
 /* ===== Datos base (editable desde la app) ===== */
 const KEY='terr_v0';
-const APP_VERSION='1.5.5';
+const APP_VERSION='1.5.6';
 const DATA_SCHEMA_VERSION=2;
 const DB_NAME='territorios_las_piedras_norte';
 const DB_VERSION=1;
@@ -207,6 +207,11 @@ function sanearEstado(){
   S.roster=rosterOk(S.roster)?S.roster:[];
   S.horario=horarioValido(S.horario)?S.horario:{sl:[],dom:null};
   S.extra=(Array.isArray(S.extra)?S.extra:[]).filter(extraOk);
+
+  /* Perfil: solo valores esperados (un respaldo manipulado no puede meter texto raro en pantalla) */
+  if(!esObj(S.perfil))S.perfil={rol:'conductor',zona:1};
+  {const zp=Math.trunc(+S.perfil.zona);S.perfil.zona=(zp>=1&&zp<=5)?zp:1}
+  if(typeof S.perfil.rol!=='string'||!/^[a-z_]{1,30}$/.test(S.perfil.rol))S.perfil.rol='conductor';
   Object.keys(S.tover).forEach(k=>{if(!toverOk(S.tover[k]))delete S.tover[k]});
   Object.keys(S.marks).forEach(k=>{if(!marcaOk(S.marks[k]))delete S.marks[k]});
   Object.keys(S.faces).forEach(k=>{if(!carasOk(S.faces[k]))delete S.faces[k]});
@@ -556,7 +561,7 @@ function intercambioV(){
         <p class="usage-note">La importación de cambios individuales es acumulativa. La actualización general reemplaza solo los datos compartidos (mapas, manzanas, historial y calendario); no toca tu perfil ni tus preferencias.</p>
       </div>
     </details>
-    <div class="row"><b>Este dispositivo</b><p class="who">${esc(rolN)} · Zona ${p.zona}. Exportación: ${destino}.</p>
+    <div class="row"><b>Este dispositivo</b><p class="who">${esc(rolN)} · Zona ${esc(p.zona)}. Exportación: ${destino}.</p>
       <p class="who">Cambios pendientes para exportar: <b>${pending.length}</b></p>
       ${adm?`<p class="who">Cambios recibidos pendientes de reenviar: <b>${recibidos}</b></p>`:''}
       <button class="b p" style="width:100%;margin-top:8px" onclick="exportarCambios()">⬇ Exportar mis cambios</button>
