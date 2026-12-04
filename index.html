@@ -135,7 +135,7 @@ details.row p{margin:8px 0 0}
 <script>
 /* ===== Datos base (editable desde la app) ===== */
 const KEY='terr_v0';
-const APP_VERSION='1.5.7';
+const APP_VERSION='1.6.3';
 const DATA_SCHEMA_VERSION=2;
 const DB_NAME='territorios_las_piedras_norte';
 const DB_VERSION=1;
@@ -193,7 +193,7 @@ function datosCompartidosOk(d){
     Object.values(d.zover).every(z=>Number.isInteger(+z)&&+z>=1&&+z<=5)&&
     Object.values(d.over).every(x=>typeof x==='string')&&Object.values(d.hist).every(x=>Number.isFinite(x))&&
     (d.roster===undefined||rosterOk(d.roster))&&(d.horario===undefined||horarioValido(d.horario))&&
-    (d.reg===undefined||Array.isArray(d.reg))&&(d.hz===undefined||esObj(d.hz));
+    (d.reg===undefined||Array.isArray(d.reg))&&(d.pers===undefined||(Array.isArray(d.pers)&&d.pers.length<=200&&d.pers.every(persOk)))&&(d.hz===undefined||esObj(d.hz));
 }
 /* Si algún dato guardado quedó mal formado, se descarta solo ese dato para que la app siempre pueda abrir. */
 const persOk=x=>esObj(x)&&typeof x.id==='string'&&typeof x.nom==='string'&&/^\d{4}-\d\d-\d\d$/.test(x.ini)&&/^\d{4}-\d\d-\d\d$/.test(x.fin)&&x.ini<=x.fin&&Array.isArray(x.mz)&&x.mz.length>0&&x.mz.every(k=>typeof k==='string'&&/^[1-5]-[A-Za-z0-9]+\|\d+$/.test(k));
@@ -213,6 +213,7 @@ function sanearEstado(){
   Object.keys(S.faces).forEach(k=>{if(!carasOk(S.faces[k]))delete S.faces[k]});
   Object.keys(S.vis).forEach(k=>{const v=S.vis[k];if(!esObj(v)||!Number.isFinite(v.t))delete S.vis[k]});
   Object.keys(S.zover).forEach(k=>{const z=+S.zover[k];if(!(z>=1&&z<=5))delete S.zover[k]});
+  Object.keys(NOSEL).forEach(k=>{delete S.marks[k];delete S.faces[k];delete S.vis[k]});
   S.pers=(Array.isArray(S.pers)?S.pers:[]).filter(persOk).slice(0,200);
   if(!esObj(S.dispositivos))S.dispositivos={};
   Object.keys(S.dispositivos).forEach(k=>{const e=S.dispositivos[k];if(!esObj(e)||!Number.isFinite(e.ult)||typeof e.n!=='string')delete S.dispositivos[k];else e.n=e.n.slice(0,60)});
@@ -467,10 +468,10 @@ function hace(ms){const d=Math.floor((Date.now()-ms)/DIA);
   const a=Math.floor(d/365),m=Math.floor((d%365)/30);return a+(a===1?' año':' años')+(m?' y '+m+(m===1?' mes':' meses'):'')}
 function cobertura(){visSync();let tot=0,hechas=0,sinFecha=0;const ult=[];
   for(let z=1;z<=5;z++)TERR(z).forEach(T=>{
-    const n=T.ms.length;tot+=n;
+    const n=activas(T).length;tot+=n;
     const rondas=(S.hz[z]||[]).filter(R=>R.T[T.lb]);
     const compl=rondas.some(R=>R.T[T.lb].fin);
-    hechas+=compl?n:T.ms.filter((_,i)=>S.vis[mzId(T.t,i)]).length;
+    hechas+=compl?n:activas(T).filter(i=>S.vis[mzId(T.t,i)]).length;
     let last=0;
     T.ms.forEach((_,i)=>{const k=mzId(T.t,i);if(S.vis[k])last=Math.max(last,S.vis[k].t);const F=S.faces[k];if(F)Object.values(F).forEach(x=>{last=Math.max(last,x.t)})});
     rondas.forEach(R=>{const e=R.T[T.lb];last=Math.max(last,e.fin||e.ini||0)});
@@ -693,7 +694,7 @@ function importarCambios(ev){
         if(c.despues.faces&&Object.keys(c.despues.faces).length)S.faces[k]=jsonClone(c.despues.faces);else delete S.faces[k];
         S.cambios.push({...jsonClone(c),recibido:true,exportado:false,forwardPending:true,conflicto:false});applied.push(c);
       }
-      Object.keys(histDelta).forEach(t=>{S.hist[t]=Math.max(0,(S.hist[t]||0)+histDelta[t]);const T=terrOf(t),z=zDe(t);if(T){if(T.ms.every((_,i)=>S.marks[mzId(t,i)])){const k=mzId(t,T.ms.length-1);conCierre(t,T,z,k)}else sinCierre(t);hSync(t)}});
+      Object.keys(histDelta).forEach(t=>{S.hist[t]=Math.max(0,(S.hist[t]||0)+histDelta[t]);const T=terrOf(t),z=zDe(t);if(T){if(activas(T).every(i=>S.marks[mzId(t,i)])){const k=mzId(t,activas(T).pop());conCierre(t,T,z,k)}else sinCierre(t);hSync(t)}});
       S.archivosCambiosImportados=S.archivosCambiosImportados||[];if(!skipped.length)S.archivosCambiosImportados.push(pkg.archivoId);S.vis=S.vis||{};visSync();
       // El estado recibido se convierte en la nueva base: no se registra como si lo hubiera hecho este teléfono.
       lastTerrSnapshot=territorySnapshot();save();render();
@@ -708,7 +709,7 @@ function importarCambios(ev){
 /* ===== Distribución consolidada desde el administrador principal ===== */
 const CAMPOS_DISTRIBUCION=[
   'marks','faces','hist','vis','cerr','reg','anc','punto','calles','hz','hzv','pin',
-  'cond','over','zover','tover','extra','quit','roster','horario'
+  'cond','over','zover','tover','extra','quit','roster','horario','pers'
 ];
 async function exportarDistribucion(){
   const p=S.perfil||{};
@@ -719,7 +720,7 @@ async function exportarDistribucion(){
     formato:'territorios-las-piedras-norte',version:1,appVersion:APP_VERSION,tipo:'actualizacion-general',
     archivoId:(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'dist-'+Date.now().toString(36),
     exportado:new Date().toISOString(),origen:{deviceId:DEVICE_ID,rol:p.rol},
-    incluye:['mapas y datos territoriales','estado de manzanas','historial','calendario mensual de salidas'],
+    incluye:['territorios personales','mapas y datos territoriales','estado de manzanas','historial','calendario mensual de salidas'],
     datos
   };
   const blob=new Blob([JSON.stringify(paquete)],{type:'application/json'});
@@ -762,14 +763,17 @@ function importarDistribucion(ev){
       }
       {const av=avisoVersion(pkg);if(av&&!confirm(av))return}
       const resumen='Actualización enviada por un administrador\nFecha: '+(pkg.exportado||'no indicada')+
-        '\n\nSe actualizarán: mapas/datos territoriales, marcas de manzanas, historial y calendario mensual de salidas.\n\nSe conservarán: perfil de este teléfono, preferencias locales, identificador del dispositivo y registros locales de intercambio.\n\n¿Querés continuar?';
+        '\n\nSe actualizarán: territorios personales, mapas/datos territoriales, marcas de manzanas, historial y calendario mensual de salidas.\n\nSe conservarán: perfil de este teléfono, preferencias locales, identificador del dispositivo y registros locales de intercambio.\n\n¿Querés continuar?';
       if(!confirm(resumen))return;
       if(!(await respaldoPreventivo())){if(msg)msg.textContent='No se aplicó la actualización: primero guardá y verificá el respaldo preventivo.';return}
       // Aplicar solo los campos compartidos. No sustituir S completo ni el perfil local.
+      const hzLocal=jsonClone(S.hz||{});
       CAMPOS_DISTRIBUCION.forEach(k=>{
         if(Object.prototype.hasOwnProperty.call(pkg.datos,k))S[k]=jsonClone(pkg.datos[k]);
-        else if(k!=='roster'&&k!=='horario')delete S[k]; /* un paquete sin lista de conductores u horario no borra lo local */
+        else if(k!=='roster'&&k!=='horario'&&k!=='pers'&&k!=='hz')delete S[k]; /* un paquete sin estos datos no borra lo local */
       });
+      S.hz=unirHistorial(hzLocal,S.hz);
+      S.pers=persLista();
       S.distribucionesImportadas.push(pkg.archivoId);
       // La fotografía territorial importada pasa a ser la nueva base local de comparación.
       if(typeof territorySnapshot==='function')lastTerrSnapshot=territorySnapshot();
@@ -885,18 +889,43 @@ function hSet(z,lb,ini,fin,sl){
   if(!R||(R.fin&&!e)){R={id:Date.now(),z,ini:0,fin:null,T:{}};H.unshift(R)}
   R.T[lb]=sl?{ini,fin,sl:1}:{ini,fin};hRonda(R,z)}
 function hSync(t){const T=terrOf(t),z=zDe(t),ts=[];let all=true,mx=0;
-  T.ms.forEach((_,i)=>{const k=mzId(t,i),m=S.marks[k],F=S.faces[k];
+  T.ms.forEach((_,i)=>{if(!usa(t,i))return;const k=mzId(t,i),m=S.marks[k],F=S.faces[k];
     if(m){ts.push(m.s||m.t);mx=Math.max(mx,m.t)}else all=false;
     if(F)Object.values(F).forEach(x=>ts.push(x.t))});
   if(ts.length)return hSet(z,T.lb,Math.min(...ts),all?mx:null);
   const H=S.hz[z]||[],R=H[0],e=R&&R.T[T.lb];
   if(e&&!e.sl){delete R.T[T.lb];if(Object.keys(R.T).length)hRonda(R,z);else H.shift()}}
 function hSello(t){const T=terrOf(t),R=(S.hz[zDe(t)]||[])[0];if(R&&T&&R.T[T.lb])R.T[T.lb].sl=1}
-function rondaHtml(R,z){const lbs=TERR(z).map(T=>T.lb),hechos=lbs.filter(l=>R.T[l]&&R.T[l].fin).length,
-  fil=lbs.filter(l=>R.T[l]).sort((a,b)=>R.T[a].ini-R.T[b].ini),pend=lbs.filter(l=>!R.T[l]);
-  return `<div class="who" style="margin:6px 0 4px">${R.fin?`Comenzó el ${fF(R.ini)} · terminó el ${fF(R.fin)} · ${dTxt(nDias(R.ini,R.fin))}`:`Comenzó el ${fF(R.ini)} · ${hechos} de ${lbs.length} territorios terminados`}</div>
-  ${fil.map(l=>{const e=R.T[l];return `<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--ln)"><b>Territorio ${esc(l)}</b><span class="who" style="text-align:right">${e.fin?`${fF(e.ini)} → ${fF(e.fin)}<br>${dTxt(nDias(e.ini,e.fin))}`:`desde ${fF(e.ini)}<br>en proceso`}</span></div>`}).join('')}
-  ${pend.length?`<div class="who" style="border-top:1px solid var(--ln);padding-top:7px">Sin comenzar: ${pend.map(esc).join(', ')}</div>`:''}`}
+/* Tabla única: un renglón por zona. Cada vez que una zona se reinicia se agrega otra fecha debajo; las anteriores no se borran. */
+const rondasDe=z=>((S.hz&&S.hz[z])||[]).filter(R=>R&&R.ini&&R.T).slice().sort((a,b)=>a.ini-b.ini);
+const hechosDe=(R,z)=>TERR(z).filter(T=>R.T[T.lb]&&R.T[T.lb].fin).length;
+function tablaZonasHtml(){
+  const td='padding:9px 6px;border-top:1px solid var(--ln);vertical-align:top',ln='display:block;min-height:3em;white-space:nowrap';
+  return `<div class="row" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;text-align:left">
+  <thead><tr><th style="padding:6px">Zona</th><th style="padding:6px">Inicio</th><th style="padding:6px">Finalización</th></tr></thead><tbody>
+  ${[1,2,3,4,5].map(z=>{const L=rondasDe(z),R=L[L.length-1],tot=TERR(z).length,n=R?hechosDe(R,z):0,pc=tot?Math.round(n*100/tot):0;
+    return `<tr><td style="${td};width:34%"><b>Zona ${z}</b><div role="progressbar" aria-label="Avance de la zona ${z}" aria-valuemin="0" aria-valuemax="${tot}" aria-valuenow="${n}" style="height:8px;background:var(--ln);border-radius:4px;overflow:hidden;margin:5px 0 3px"><div style="width:${pc}%;height:100%;background:var(--t1)"></div></div><span class="who">${R?n+' de '+tot+' · '+pc+'%':'Sin comenzar'}</span></td>
+    <td style="${td}">${L.length?L.map(r=>`<span style="${ln}">${fPdf(r.ini)}</span>`).join(''):'-'}</td>
+    <td style="${td}">${L.length?L.map(r=>`<span style="${ln}">${r.fin?fPdf(r.fin):'<span class="who">En curso</span>'}</span>`).join(''):'-'}</td></tr>`}).join('')}
+  </tbody></table></div>`}
+const puedeDescargar=()=>esAdmin((S.perfil||{}).rol);
+async function pdfTodo(){
+  if(!puedeDescargar())return;
+  const rows=[];for(let z=1;z<=5;z++){const L=rondasDe(z),tot=TERR(z).length;
+    if(!L.length)rows.push(['Zona '+z,'-','-','-','-','-','Sin comenzar']);
+    L.forEach((R,i)=>rows.push(['Zona '+z,String(i+1),fPdf(R.ini),fPdf(R.fin),R.fin?String(nDias(R.ini,R.fin)):'-',hechosDe(R,z)+' de '+tot,R.fin?'Completa':'En curso']))}
+  const blob=pdfTabla('Planilla de zonas · todos los meses','Generado el '+fPdf(Date.now()),[
+    {t:'Fechas de inicio y finalización',cols:[{h:'Zona',w:70},{h:'Vuelta',w:60},{h:'Inicio',w:130},{h:'Finalización',w:130},{h:'Días',w:60},{h:'Territorios terminados',w:150},{h:'Estado',w:170}],rows}]);
+  const r=await entregarArchivo(blob,'planilla_zonas_completa_'+iso(new Date())+'.pdf','Planilla de zonas');
+  if(r==='error')alert('No se pudo generar el PDF.')}
+/* Al recibir una actualización general se conservan las vueltas completas que este teléfono tenía y el archivo no trae. */
+function unirHistorial(local,nuevo){
+  const out={},ok=R=>esObj(R)&&R.ini&&esObj(R.T);
+  for(let z=1;z<=5;z++){
+    const N=((nuevo&&nuevo[z])||[]).filter(ok),
+      extra=((local&&local[z])||[]).filter(R=>ok(R)&&R.fin&&!N.some(x=>R.ini<=(x.fin||Infinity)&&x.ini<=R.fin));
+    const todo=N.concat(extra).sort((a,b)=>b.ini-a.ini);if(todo.length)out[z]=todo}
+  return out}
 /* ===== Descarga mensual del historial en PDF (tabla tipo planilla). Solo meses ya completos ===== */
 const MESES_N=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 const mKey=ms=>{const d=new Date(ms);return d.getFullYear()*12+d.getMonth()};
@@ -948,6 +977,7 @@ function pdfTabla(titulo,sub,secs){
   const u=new Uint8Array(out.length);for(let i=0;i<out.length;i++)u[i]=out.charCodeAt(i)&255;
   return new Blob([u],{type:'application/pdf'})}
 async function pdfMes(k){
+  if(!puedeDescargar())return;
   if(k>=mKey(Date.now())){alert('Solo se pueden descargar meses ya completos.');return}
   const {T,Z}=filasMes(k),dias=(a,b)=>a&&b?String(nDias(a,b)):'-',
     ini=T.filter(x=>x.ini&&mKey(x.ini)===k).length,fin=T.filter(x=>x.fin&&mKey(x.fin)===k).length,zc=Z.filter(x=>x.fin&&mKey(x.fin)===k).length;
@@ -964,12 +994,10 @@ function descMesesHtml(){const ms=mesesCerrados();
   ${ms.length?ms.map(k=>`<div class="row"><div class="bar" style="margin:0;justify-content:space-between"><b>${mNom(k)[0].toUpperCase()+mNom(k).slice(1)}</b><button class="b" onclick="pdfMes(${k})">⬇ Descargar PDF</button></div></div>`).join(''):'<p class="who">Todavía no hay ningún mes completo con actividad. El primero va a estar disponible cuando termine el mes en curso.</p>'}`}
 
 function historial(){return `<button class="back" onclick="go(HB)">← ${HB==='mas'?'Más':'Salidas y conductores'}</button><h2>Historial de actividad</h2>
-  <p class="sub">Cuándo se comenzó y se terminó cada zona y cada territorio. Se completa solo al marcar manzanas.</p>
-  ${descMesesHtml()}
-  ${[1,2,3,4,5].map(z=>{const H=S.hz[z]||[],R=H[0];
-    return `<details class="row"><summary>Zona ${z} · ${R?(R.fin?'✅ completa':'🟡 en curso'):'sin comenzar'}</summary>
-    ${R?rondaHtml(R,z):'<p class="who">Todavía no se marcó ninguna manzana.</p>'}
-    ${H.slice(1).map((r,i)=>`<details style="margin-top:10px;border-top:1px solid var(--ln);padding-top:8px"><summary class="who" style="cursor:pointer">Ronda anterior · ${fF(r.ini)}${r.fin?' → '+fF(r.fin):''}</summary>${rondaHtml(r,z)}</details>`).join('')}</details>`}).join('')}`}
+  <p class="sub">Fechas de inicio y finalización de cada zona. Se completa solo al marcar manzanas y las fechas anteriores se conservan.</p>
+  ${tablaZonasHtml()}
+  ${puedeDescargar()?`<div class="bar" style="margin:0 0 14px"><button class="b p" onclick="pdfTodo()">⬇ Descargar todos los meses (PDF)</button></div>
+  ${descMesesHtml()}`:'<p class="usage-note">La planilla es solo de lectura. La descarga en PDF es para los administradores.</p>'}`}
 function limpiar(){let c=0;visSync();for(const t in S.cerr){const o=cicloZona(zDe(t));
   if(o&&o.k!==S.cerr[t]){hSello(t);Object.keys(S.marks).filter(k=>k.startsWith(t+'|')).forEach(k=>{if(S.vis[k])S.vis[k].s=1;delete S.marks[k]});Object.keys(S.faces).filter(k=>k.startsWith(t+'|')).forEach(k=>delete S.faces[k]);delete S.cerr[t];c=1}}
   if(c){lastTerrSnapshot=territorySnapshot();save()} /* el reinicio automático no es un cambio del usuario: no se envía ni altera el historial de otros teléfonos */}
@@ -999,7 +1027,7 @@ const G1={"12":[[[265.5,982.7],[313.1,1005.0],[313.1,1057.1],[265.5,1057.1]],[[3
 "6":[[[275.2,841.4],[314.7,841.4],[314.7,882.6],[275.2,882.6]],[[320.1,841.4],[367.9,841.4],[367.9,882.6],[320.1,882.6]],[[373.8,841.4],[422.5,841.4],[422.5,882.6],[373.8,882.6]],[[275.2,887.6],[314.7,887.6],[314.7,957.8],[275.2,957.8]],[[320.1,887.6],[367.5,887.6],[367.5,957.8],[320.1,957.8]],[[373.0,887.6],[422.1,887.6],[422.1,957.8],[373.0,957.8]]],
 "3":[[434.7,706.1,526.4,740.8],[434.7,748.6,526.4,788.8],[534.3,747.8,552.8,837.5],[434.7,796.6,526.4,835.5],[433.9,844.1,526.4,879.2],[534.3,844.1,596.0,880.0]],
 "1":[[[580.6,624.8],[656.5,624.8],[656.5,655.9],[580.6,655.9]],[[580.6,662.3],[653.7,662.3],[653.7,693.4],[580.6,693.4]],[[529.5,701.7],[591.6,701.7],[591.6,737.3],[529.5,737.3]],[[597.1,701.7],[633.7,701.7],[633.7,774.2],[597.1,774.2]],[[640.6,701.7],[671.7,701.7],[671.7,774.2],[640.6,774.2]],[[678.6,701.7],[709.6,701.7],[709.6,774.2],[678.6,774.2]],[[663.6,629.8],[687.0,629.8],[687.0,654.5],[691.9,654.5],[691.9,629.8],[712.0,629.8],[712.0,654.5],[716.9,654.5],[716.9,629.8],[737.9,629.8],[737.9,654.5],[742.7,654.5],[742.7,629.8],[762.9,629.8],[762.9,654.5],[767.8,654.5],[767.8,629.8],[780.7,629.8],[780.7,667.2],[711.0,667.2],[711.0,692.6],[663.6,692.6]]],
-"2":[[[598.5,784.4],[703.4,784.4],[703.4,876.0],[598.5,876.0]],[[714.0,784.0],[750.0,784.0],[751.0,887.3],[718.3,887.3]],[[755.1,784.0],[794.2,784.0],[789.9,799.4],[786.5,821.3],[786.5,887.3],[755.8,887.3]],[[545.4,747.5],[590.2,747.5],[590.2,841.6],[545.4,841.6]],[[715.9,669.7],[790.8,669.2],[791.3,776.9],[713.5,776.9]],[[795.9,679.1],[870.0,679.1],[846.5,711.4],[833.5,729.0],[815.3,745.5],[804.5,753.2],[799.0,763.1],[795.9,770.8]]],
+"2":[[[598.5,784.4],[703.4,784.4],[703.4,876.0],[598.5,876.0]],[[714.0,784.0],[750.0,784.0],[751.0,887.3],[718.3,887.3]],[[755.1,784.0],[794.2,784.0],[789.9,799.4],[786.5,821.3],[786.5,887.3],[755.8,887.3]],[[558.2,747.5],[590.2,747.5],[590.2,841.6],[558.2,841.6]],[[715.9,669.7],[790.8,669.2],[791.3,776.9],[713.5,776.9]],[[795.9,679.1],[870.0,679.1],[846.5,711.4],[833.5,729.0],[815.3,745.5],[804.5,753.2],[799.0,763.1],[795.9,770.8]]],
 "R2":[[[722.0,469.7],[779.3,483.1],[785.1,486.1],[792.2,494.4],[798.0,502.2],[798.0,511.4],[774.8,511.4],[774.8,497.0],[771.6,494.7],[724.6,479.0],[716.2,480.0],[715.5,517.0],[798.0,517.0],[798.0,525.3],[702.9,524.9],[702.7,505.4],[707.8,503.4],[713.0,502.2],[713.0,479.6]],[[919.9,537.0],[993.7,536.0],[999.8,546.4],[984.3,567.5],[969.2,591.0],[958.9,595.7],[950.5,586.3],[922.2,555.8],[916.6,544.0]],[[956.1,479.6],[1013.9,480.6],[1009.2,497.0],[997.5,522.9],[995.1,529.9],[956.1,528.5]],[[956.1,424.1],[995.1,425.1],[1018.6,442.0],[1037.4,458.5],[1030.3,470.2],[956.1,470.2]],[[901.1,380.9],[948.6,380.9],[948.6,423.2],[917.5,423.2],[901.1,424.1]],[[903.5,320.8],[929.3,316.1],[943.4,353.6],[949.5,363.1],[949.5,373.4],[898.8,373.4],[896.4,358.4]],[[956.1,365.9],[1044.5,323.1],[1093.8,344.2],[1062.3,410.1],[1039.8,452.4],[1018.6,437.3],[995.1,420.4],[956.1,419.4]],[[806.0,598.6],[874.8,593.3],[890.4,587.1],[900.0,580.0],[913.0,589.5],[925.5,601.5],[934.0,610.5],[935.5,614.0],[865.5,664.8],[863.4,664.4],[843.0,663.8],[822.0,664.0],[806.0,663.4]],[[604.0,578.0],[766.6,584.6],[781.0,596.2],[776.5,608.9],[720.9,610.1],[701.1,614.2],[660.4,603.6],[611.0,602.7],[606.9,597.8]]],
 "R6":[[[117.0,945.6],[262.2,980.1],[263.0,1166.7],[224.4,1166.7],[200.1,1171.7],[175.7,1181.0],[154.8,1189.4],[140.5,1196.1],[119.5,1213.8],[105.2,1229.7],[88.4,1241.5],[70.8,1252.4],[64.9,1258.3],[63.3,1230.6],[66.6,1208.7],[74.2,1173.4],[82.6,1134.8],[90.1,1092.7],[96.8,1065.0],[103.6,1029.7],[111.1,991.9]]]};
 const COL1={12:'#92B9D1',16:'#8DBDA6',11:'#BEC778',9:'#92B9D1',6:'#91CBC2',3:'#B6A6D0',1:'#A8CC77',2:'#DFB576',R2:'#B4D09C',R6:'#B4D09C'};
@@ -1141,6 +1169,10 @@ function TERR(z){const h=SH[z];
   if(h)return h.ORD.map(l=>({t:z+'-'+l,lb:l,col:h.COL[l],ms:h.G[l].map(ring(z))}));
   return[...Array(ZONAS[z-1]).keys()].map(n=>({t:z+'-'+(n+1),lb:''+(n+1),col:'#ffffff',ms:[0,1,2,3].map(m=>geo(z,n,m))}))}
 const terrOf=t=>TERR(zDe(t)).find(x=>x.t===t);
+/* Lugares que no se predican: se dibujan con un cartel, no se pueden marcar ni cuentan. Clave: zona-territorio|índice */
+const NOSEL={'1-3|2':'Escuela 197'};
+const usa=(t,i)=>!NOSEL[t+'|'+i];
+const activas=T=>T.ms.map((_,i)=>i).filter(i=>usa(T.t,i));
 let PERS_SET=new Set();
 let NUMB=false,PINM=false,PINL=null,POLY={},CAL=null,UNDO=[];
 const callesTxt=()=>'🔤 Calles: '+(S.calles!==false?(MAP&&MAP.getZoom()<15?'sí (acercá el mapa)':'sí'):'no');
@@ -1183,20 +1215,20 @@ const estilo=(h,col,k)=>PERS_SET.has(k)?{color:h?'#075B3B':'#3A0B66',weight:h?2.
   :{color:h?'#075B3B':'#43534D',weight:h?2.6:1.5,fillColor:h?'#20A66A':col,fillOpacity:h?.94:.58};
 /* Menos trabajados históricos: manzanas hechas en total desde que se usa la app, divididas por las manzanas del territorio (así los territorios con pocas manzanas, como los rurales, se comparan parejo) */
 function historicos(TS){
-  const a=TS.map(T=>({T,h:S.hist[T.t]||0,v:(S.hist[T.t]||0)/T.ms.length}));
+  const a=TS.map(T=>({T,h:S.hist[T.t]||0,v:(S.hist[T.t]||0)/activas(T).length}));
   if(a.every(x=>!x.h))return '<div class="who" style="margin-top:8px">📉 Menos trabajados históricos: todavía no hay historial.</div>';
   a.sort((x,y)=>x.v-y.v||x.h-y.h);
   return `<div class="bar" style="margin:8px 0 0;gap:6px"><b style="min-width:112px">📉 Menos trabajados históricos</b>${a.slice(0,3).map(x=>`<button class="b" style="padding:4px 10px;min-width:40px" onclick="verTerr('${esc(x.T.lb)}')">${esc(x.T.lb)}</button>`).join('')}</div>`}
 /* Estado de cada territorio: terminado, en proceso o sin hacer (solo se muestra su número) */
-function estadoT(T){const n=T.ms.filter((_,i)=>S.marks[mzId(T.t,i)]).length;
-  return n===T.ms.length?'t':(n||T.ms.some((_,i)=>S.faces[mzId(T.t,i)]))?'p':'s'}
+function estadoT(T){const n=activas(T).filter(i=>S.marks[mzId(T.t,i)]).length;
+  return n===activas(T).length?'t':(n||T.ms.some((_,i)=>S.faces[mzId(T.t,i)]))?'p':'s'}
 function grupos(TS){
   const G=[['t','✅ Terminados'],['p','🟡 En proceso'],['s','⚪ Sin hacer']];
   return '<div style="margin-top:10px"><b>Territorios</b></div>'+G.map(([e,tx])=>{const l=TS.filter(T=>estadoT(T)===e);
     return `<div class="bar" style="margin:8px 0 0;gap:6px"><b style="min-width:112px">${tx}</b>${l.length?l.map(T=>`<button class="b" style="padding:4px 10px;min-width:40px" onclick="verTerr('${esc(T.lb)}')">${esc(T.lb)}</button>`).join(''):'<span class="who">—</span>'}</div>`}).join('')}
 function infoHtml(){const TS=TERR(zsel),o=cicloZona(zsel),
-  ok=TS.reduce((n,T)=>n+T.ms.filter((_,i)=>S.marks[mzId(T.t,i)]).length,0),totMz=TS.reduce((n,T)=>n+T.ms.length,0),T1=tsel&&TS.find(T=>T.lb===tsel),
-  det=T1?`<br><span class="who">Territorio ${esc(tsel)}: ${T1.ms.filter((_,i)=>S.marks[mzId(T1.t,i)]).length} de ${T1.ms.length} manzanas`+(T1.ms.some((_,i)=>S.faces[mzId(T1.t,i)])?` · ${T1.ms.filter((_,i)=>S.faces[mzId(T1.t,i)]).length} con caras sueltas`:'')+'</span>':'';
+  ok=TS.reduce((n,T)=>n+T.ms.filter((_,i)=>S.marks[mzId(T.t,i)]).length,0),totMz=TS.reduce((n,T)=>n+activas(T).length,0),T1=tsel&&TS.find(T=>T.lb===tsel),
+  det=T1?`<br><span class="who">Territorio ${esc(tsel)}: ${T1.ms.filter((_,i)=>S.marks[mzId(T1.t,i)]).length} de ${activas(T1).length} manzanas`+(T1.ms.some((_,i)=>S.faces[mzId(T1.t,i)])?` · ${T1.ms.filter((_,i)=>S.faces[mzId(T1.t,i)]).length} con caras sueltas`:'')+'</span>':'';
   return `<span class="when">Zona ${zsel}: ${ok} de ${totMz} manzanas terminadas</span>${det}${o?`<br><span class="who">Última salida: ${cap(fDia(o.f))} · ${esc(o.c)}</span>`:''}${tsel?'':grupos(TS)+historicos(TS)}`}
 function info(){const e=document.getElementById('zinfo');if(e)e.innerHTML=infoHtml()}
 /* Al tocar una manzana NO se reconstruye el mapa: solo cambia el color de ese polígono (así se conserva el zoom y no hay errores de Leaflet) */
@@ -1231,7 +1263,7 @@ function pintaCaras(k){if(!MAP)return;
     return e.length?e.map(q=>L.polyline(q,{interactive:false,color:'#168A59',weight:8,opacity:1,lineCap:'round'})):[L.polygon(banda(r,c),{interactive:false,stroke:false,fillColor:'#20A66A',fillOpacity:.88})]})).addTo(MAP)}
 const snap=(t,T)=>({t,ms:T.ms.map((_,i)=>S.marks[mzId(t,i)]||null),fc:T.ms.map((_,i)=>clon(S.faces[mzId(t,i)])),cerr:S.cerr[t]||null,reg:clon(S.reg),h:S.hist[t]||0});
 function sinCierre(t){if(S.cerr[t]){const id=t+'|'+S.cerr[t];S.reg=S.reg.filter(r=>r.id!==id);delete S.cerr[t]}}
-function conCierre(t,T,z,k){const o=cicloZona(z),ms=T.ms.map((_,i)=>S.marks[mzId(t,i)]);
+function conCierre(t,T,z,k){const o=cicloZona(z),ms=activas(T).map(i=>S.marks[mzId(t,i)]);
   if(ms.every(Boolean)){const ts=ms.map(x=>x.s||x.t),ck=o?o.k:'x';
     S.cerr[t]=ck;S.reg.unshift({id:t+'|'+ck,t,z,ini:Math.min(...ts),fin:Math.max(...ts),c:S.marks[k].c})}}
 function fin(sn,t,T,m){const k=mzId(t,m);
@@ -1284,9 +1316,10 @@ function initMap(){
   MAP.getPane('overlayPane').style.opacity=1;
   const all=[];
   TERR(zsel).filter(T=>!tsel||T.lb===tsel).forEach(T=>{let big=0,bi=0;
-    T.ms.forEach((r,i)=>{const a=Math.abs(r.reduce((s,q,j)=>{const w=r[(j+1)%r.length];return s+q[1]*w[0]-w[1]*q[0]},0));if(a>big){big=a;bi=i}});
+    T.ms.forEach((r,i)=>{const a=Math.abs(r.reduce((s,q,j)=>{const w=r[(j+1)%r.length];return s+q[1]*w[0]-w[1]*q[0]},0));if(a>big&&usa(T.t,i)){big=a;bi=i}});
     ((BASE[zsel]||{})[T.lb]||[]).forEach(rg=>{const b=L.polygon(ring(zsel)(rg),{stroke:false,fillColor:T.col,fillOpacity:.32,bubblingMouseEvents:false}).addTo(MAP);b.on('click',e=>{if(PINM)ponPin(e.latlng);else if(!tsel)verTerr(T.lb)});all.push(b)});
     T.ms.forEach((r,i)=>{const k=mzId(T.t,i),h=!!S.marks[k];
+      if(!usa(T.t,i)){all.push(L.polygon(r,{interactive:false,color:'#6B7A75',weight:1.5,fillColor:'#E3E3DF',fillOpacity:1}).bindTooltip(NOSEL[k].replace(' ','<br>'),{permanent:true,direction:'center',className:'nmz'}).addTo(MAP));return}
       const pl=L.polygon(r,Object.assign({bubblingMouseEvents:false},estilo(h,T.col,k))).addTo(MAP);
       RING[k]=r;
       pl.on('click',e=>{const p=e.latlng;
@@ -1362,7 +1395,7 @@ const hoyIso=()=>iso(new Date());
 const persLista=()=>(Array.isArray(S.pers)?S.pers:[]).filter(persOk);
 const persActivos=()=>{const h=hoyIso();return persLista().filter(x=>x.ini<=h&&h<=x.fin)};
 function persSet(){const s=new Set();persActivos().forEach(x=>x.mz.forEach(k=>s.add(k)));return s}
-function mzLookup(){const m={};ZONAS.forEach((_,i)=>TERR(i+1).forEach(T=>T.ms.forEach((_,j)=>{const n=(T.lb+'-'+(j+1)).toUpperCase();if(!m[n])m[n]=mzId(T.t,j)})));return m}
+function mzLookup(){const m={};ZONAS.forEach((_,i)=>TERR(i+1).forEach(T=>T.ms.forEach((_,j)=>{if(!usa(T.t,j))return;const n=(T.lb+'-'+(j+1)).toUpperCase();if(!m[n])m[n]=mzId(T.t,j)})));return m}
 function mzNombre(k){const [t,i]=k.split('|'),T=terrOf(t);return T?T.lb+'-'+(+i+1):k}
 function parseMz(txt){const L=mzLookup(),ok=[],bad=[];
   String(txt||'').split(/[\s,;]+/).map(x=>x.trim().toUpperCase()).filter(Boolean).forEach(tk=>{
@@ -1373,9 +1406,17 @@ function parseMz(txt){const L=mzLookup(),ok=[],bad=[];
 const fFecha=d=>{const [y,m,dd]=d.split('-');return dd+'/'+m+'/'+y};
 function persEstado(x){const h=hoyIso();return x.fin<h?'Vencido':x.ini>h?'Programado':'Activo'}
 function togPers(){PERSF=!PERSF;if(!PERSF){PERSED=null;PERSMSG=''}render()}
+const puedeEditarPers=()=>esAdmin((S.perfil||{}).rol);
+/* Cartel de solo lectura: quién tiene el territorio, qué manzanas y las fechas */
+function persCartel(x){const e=persEstado(x);return `<div style="border-top:1px solid var(--ln);padding:8px 0"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>${esc(x.nom)}</b><span class="who" style="color:${e==='Activo'?'#8E3FD0':'var(--mut)'};font-weight:700">${e}</span></div>
+  <div class="who">Manzanas: ${x.mz.map(mzNombre).map(esc).join(', ')}<br>Desde ${fFecha(x.ini)}<br><b>Hasta ${fFecha(x.fin)}</b></div></div>`}
 function persHtml(){
+  if(!puedeEditarPers()){
+    const V=persLista().filter(x=>x.fin>=hoyIso()).sort((a,b)=>a.ini<b.ini?-1:1);
+    if(!V.length&&!PERSF)return '';
+    return `<div class="row" id="persp"><b>🟣 Territorios personales</b>${V.length?V.map(persCartel).join(''):'<p class="who">No hay territorios personales vigentes.</p>'}<p class="usage-note">Solo los administradores pueden modificarlos.</p></div>`}
   const act=persActivos(),
-  resumen=act.length&&!PERSF?`<div class="who" style="margin:0 0 8px;color:#6A1BB5;font-weight:700">🟣 Personales activos: ${act.map(x=>esc(x.nom)+' · '+x.mz.map(mzNombre).map(esc).join(', ')).join(' | ')}</div>`:'';
+  resumen=act.length&&!PERSF?`<div class="who" style="margin:0 0 8px;color:#6A1BB5;font-weight:700">🟣 Personales activos: ${act.map(x=>esc(x.nom)+' · '+x.mz.map(mzNombre).map(esc).join(', ')+' · hasta '+fFecha(x.fin)).join(' | ')}</div>`:'';
   if(!PERSF)return resumen;
   const ed=PERSED&&persLista().find(x=>x.id===PERSED),L=persLista().slice().sort((a,b)=>a.ini<b.ini?-1:1),
   col={Activo:'#6A1BB5',Programado:'var(--mut)',Vencido:'var(--mut)'};
@@ -1393,6 +1434,7 @@ function persHtml(){
   <p id="persm" style="margin:8px 0 0;font-weight:700;color:var(--bad)">${esc(PERSMSG)}</p>
   <div class="bar" style="margin:8px 0 0"><button class="b p" onclick="guardaPers()">${ed?'Guardar cambios':'Agregar'}</button>${ed?'<button class="b" onclick="PERSED=null;PERSMSG=\'\';render()">Cancelar</button>':''}<button class="b" onclick="togPers()">Cerrar</button></div></div></div>`}
 function guardaPers(){
+  if(!puedeEditarPers())return;
   const nom=(document.getElementById('pnom').value||'').trim().slice(0,60),ini=document.getElementById('pini').value,fin=document.getElementById('pfin').value,r=parseMz(document.getElementById('pmz').value);
   const err=m=>{PERSMSG=m;const e=document.getElementById('persm');if(e)e.textContent=m};
   if(!nom)return err('Escribí el nombre del publicador.');
@@ -1405,8 +1447,8 @@ function guardaPers(){
   if(PERSED){const x=S.pers.find(y=>y.id===PERSED);if(x){x.nom=nom;x.ini=ini;x.fin=fin;x.mz=r.ok}}
   else S.pers.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),nom,ini,fin,mz:r.ok});
   PERSED=null;PERSMSG='';save();render()}
-function editPers(id){PERSED=id;PERSMSG='';render();const e=document.getElementById('persp');if(e)e.scrollIntoView({block:'start'})}
-function quitaPers(id){S.pers=persLista().filter(x=>x.id!==id);if(PERSED===id)PERSED=null;save();render()}
+function editPers(id){if(!puedeEditarPers())return;PERSED=id;PERSMSG='';render();const e=document.getElementById('persp');if(e)e.scrollIntoView({block:'start'})}
+function quitaPers(id){if(!puedeEditarPers())return;S.pers=persLista().filter(x=>x.id!==id);if(PERSED===id)PERSED=null;save();render()}
 
 /* ===== Ayuda de los mapas ===== */
 const AYSAL='Cada salida tiene su casillero, del color de su día. Elegí la hora, el conductor y la zona en los menús. «+ Añadir» suma otra salida ese mismo día (por ejemplo, una de mañana y otra de tarde; empieza con una hora inicial que la podés cambiar). «Quitar» saca esa salida y, si el día se queda sin ninguna, aparece «Sin programar». Con «Semana» y «Mes» y las flechas ◀ ▶ cambiás de período; no se puede retroceder a semanas ya pasadas, que se borran solas. Los domingos figura la salida de cada superintendente con su grupo. La planilla mensual de salidas la envía el administrador principal (ver «Actualización general y planilla mensual»).';
@@ -1421,13 +1463,13 @@ const AYUDA=[
  ['↩ Deshacer','Revierte la última marca, hasta las últimas 30. Sirve si tocaste una manzana o una cara por error.'],
  ['📍 Ubicación aproximada','Tocá «📍 Ubicación aproximada» y después el lugar del mapa donde va. Podés arrastrar el pin para moverlo, o usar «📍 Mover ubicación» para ponerlo en otro punto. «✖ Quitar pin» lo saca. Hay un único marcador de ubicación por zona; no representa las manzanas trabajadas.'],
  ['🔤 Nombres de las calles','El botón «Calles» muestra u oculta los nombres. Aparecen cuando acercás el mapa; si dice «acercá el mapa», hacé zoom. El tamaño se cambia en Más → Personalización.'],
- ['👤 Territorios personales','En Mapas, el botón «Territorios personales» abre un panel para reservar manzanas a un publicador: nombre, fecha de inicio, fecha de cierre y las manzanas con su numeración (por ejemplo 3-1, 3-2). Desde el día de inicio hasta el día de cierre, esas manzanas se ven en violeta intenso en el mapa; después dejan de verse, pero el registro queda en la lista para editarlo o quitarlo. Se guardan en este celular.'],
+ ['👤 Territorios personales','Solo el administrador principal y el secundario pueden agregarlos, editarlos o quitarlos (en Mapas, botón «Territorios personales»). Los demás ven un cartel con quién tiene el territorio, qué manzanas y las fechas. Mientras dure el período, las manzanas se ven en violeta. Para que lleguen a los demás teléfonos, un administrador genera la «actualización general» y ellos la reciben.'],
  ['🔢 Numerar manzanas','El botón «Numerar manzanas» muestra u oculta el número de cada manzana sobre el mapa.'],
  ['📊 El recuadro de la zona','Arriba dice cuántas manzanas de la zona están terminadas. Debajo se agrupan por número: ✅ terminados, 🟡 en proceso (al menos una manzana o cara hecha) y ⚪ sin hacer. Tocá un número para abrir ese territorio. También muestra la última salida y quién condujo.'],
  ['📉 Menos trabajados históricos','En el recuadro de la zona figuran los 3 territorios que menos se hicieron desde que se usa la app, contando manzanas hechas en relación con las manzanas que tiene cada uno. No es lo mismo que «sin hacer»: esto no se borra cuando un territorio se reinicia. Al principio dice que no hay historial.'],
  ['📈 Estadísticas','En Más → Estadísticas ves el porcentaje de manzanas cubiertas y dos listas de los territorios menos trabajados: los 3 globales y los 3 de cada zona. Se ordenan por la fecha de su última predicación registrada; los territorios sin ningún registro no entran en las listas.'],
  ['✅ Cuando se termina un territorio','Al marcar la última manzana, el territorio queda terminado y la fecha y hora de comienzo y de fin pasan solas al «Historial de actividad» (en Más → Actividad). Se reinicia solo cuando vuelve a tocar esa zona.'],
- ['🕘 Historial de actividad','En «Más» → «Actividad» hay un desplegable por zona. Nadie lo edita a mano; los meses completos se pueden descargar en PDF. La fecha de comienzo se anota sola al marcar la primera manzana de la zona, y la de cada territorio al marcar la suya; cuando se completa el último territorio, la zona queda terminada. Mientras tanto muestra solo la fecha de inicio y qué territorios faltan. Si desmarcás por error, el historial se corrige solo.'],
+ ['🕘 Historial de actividad','En «Más» → «Actividad» hay una tabla con un renglón por zona: inicio, finalización y barra de avance. Nadie la edita a mano. Cuando una zona vuelve a empezar, se agrega una fecha nueva debajo y las anteriores se conservan. Solo los administradores pueden descargarla en PDF, con «Descargar todos los meses» o mes por mes.'],
  ['📱 Dónde se guardan tus datos','Lo que marcás se guarda solo en este celular; la app no sincroniza automáticamente con los otros teléfonos. Los datos se comparten mediante archivos, siguiendo el circuito de respaldos que se explica más abajo. Si borrás los datos del navegador o cambiás de celular, se pierden: por eso conviene hacer respaldos seguido.'],
  ['👤 Mi perfil y dispositivo','En Más → Mi perfil elegí tu función y tu zona: conductor / integrante, administrador secundario o administrador principal. Los dos administradores tienen los mismos permisos. Sirve para organizar la app (por ejemplo, qué botones ves en Intercambio territorial); no es una contraseña ni una protección de seguridad.'],
  ['💾 Respaldo individual','Cada persona hace su propio respaldo en Más → Respaldo y restauración → «Descargar respaldo». Se genera un archivo con las marcas, caras, historial, asignaciones y pines de tu celular y tus preferencias (tema y tamaño de letra). Conviene hacerlo al terminar cada salida o, como mínimo, a fin de mes. «Restaurar un respaldo» reemplaza los datos de este celular por los del archivo elegido y pide dos confirmaciones.'],
