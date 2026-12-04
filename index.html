@@ -135,7 +135,7 @@ details.row p{margin:8px 0 0}
 <script>
 /* ===== Datos base (editable desde la app) ===== */
 const KEY='terr_v0';
-const APP_VERSION='1.6.3';
+const APP_VERSION='1.6.4';
 const DATA_SCHEMA_VERSION=2;
 const DB_NAME='territorios_las_piedras_norte';
 const DB_VERSION=1;
@@ -1410,21 +1410,24 @@ const puedeEditarPers=()=>esAdmin((S.perfil||{}).rol);
 /* Cartel de solo lectura: quién tiene el territorio, qué manzanas y las fechas */
 function persCartel(x){const e=persEstado(x);return `<div style="border-top:1px solid var(--ln);padding:8px 0"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>${esc(x.nom)}</b><span class="who" style="color:${e==='Activo'?'#8E3FD0':'var(--mut)'};font-weight:700">${e}</span></div>
   <div class="who">Manzanas: ${x.mz.map(mzNombre).map(esc).join(', ')}<br>Desde ${fFecha(x.ini)}<br><b>Hasta ${fFecha(x.fin)}</b></div></div>`}
+/* En cada zona del mapa solo se muestran sus territorios personales, con las manzanas de esa zona */
+const mzZona=x=>x.mz.filter(k=>zDe(k)===zsel);
+const deZona=L=>L.filter(x=>mzZona(x).length);
 function persHtml(){
   if(!puedeEditarPers()){
-    const V=persLista().filter(x=>x.fin>=hoyIso()).sort((a,b)=>a.ini<b.ini?-1:1);
+    const V=deZona(persLista()).filter(x=>x.fin>=hoyIso()).sort((a,b)=>a.ini<b.ini?-1:1);
     if(!V.length&&!PERSF)return '';
-    return `<div class="row" id="persp"><b>🟣 Territorios personales</b>${V.length?V.map(persCartel).join(''):'<p class="who">No hay territorios personales vigentes.</p>'}<p class="usage-note">Solo los administradores pueden modificarlos.</p></div>`}
-  const act=persActivos(),
-  resumen=act.length&&!PERSF?`<div class="who" style="margin:0 0 8px;color:#6A1BB5;font-weight:700">🟣 Personales activos: ${act.map(x=>esc(x.nom)+' · '+x.mz.map(mzNombre).map(esc).join(', ')+' · hasta '+fFecha(x.fin)).join(' | ')}</div>`:'';
+    return `<div class="row" id="persp"><b>🟣 Territorios personales</b>${V.length?V.map(x=>persCartel(Object.assign({},x,{mz:mzZona(x)}))).join(''):'<p class="who">No hay territorios personales vigentes en esta zona.</p>'}<p class="usage-note">Solo los administradores pueden modificarlos.</p></div>`}
+  const act=deZona(persActivos()),
+  resumen=act.length&&!PERSF?`<div class="who" style="margin:0 0 8px;color:#6A1BB5;font-weight:700">🟣 Personales activos: ${act.map(x=>esc(x.nom)+' · '+mzZona(x).map(mzNombre).map(esc).join(', ')+' · hasta '+fFecha(x.fin)).join(' | ')}</div>`:'';
   if(!PERSF)return resumen;
-  const ed=PERSED&&persLista().find(x=>x.id===PERSED),L=persLista().slice().sort((a,b)=>a.ini<b.ini?-1:1),
+  const ed=PERSED&&persLista().find(x=>x.id===PERSED),L=deZona(persLista()).sort((a,b)=>a.ini<b.ini?-1:1),
   col={Activo:'#6A1BB5',Programado:'var(--mut)',Vencido:'var(--mut)'};
   return `<div class="row" id="persp"><b>👤 Territorios personales</b>
   <p class="who">Reservá manzanas para un publicador durante un período. Mientras dure, se ven en violeta intenso en el mapa.</p>
   ${L.length?L.map(x=>{const e=persEstado(x);return `<div style="border-top:1px solid var(--ln);padding:8px 0"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>${esc(x.nom)}</b><span class="who" style="color:${col[e]};font-weight:700">${e}</span></div>
     <div class="who">${fFecha(x.ini)} al ${fFecha(x.fin)} · Manzanas: ${x.mz.map(mzNombre).map(esc).join(', ')}</div>
-    <div class="bar" style="margin:6px 0 0"><button class="b" onclick="editPers('${esc(x.id)}')">Editar</button><button class="b" onclick="quitaPers('${esc(x.id)}')">Quitar</button></div></div>`}).join(''):'<p class="who">Todavía no hay territorios personales.</p>'}
+    <div class="bar" style="margin:6px 0 0"><button class="b" onclick="editPers('${esc(x.id)}')">Editar</button><button class="b" onclick="quitaPers('${esc(x.id)}')">Quitar</button></div></div>`}).join(''):'<p class="who">No hay territorios personales en esta zona.</p>'}
   <div style="border-top:1px solid var(--ln);margin-top:6px;padding-top:10px"><b>${ed?'Editar territorio personal':'Agregar territorio personal'}</b>
   <label class="who" style="display:block;margin:8px 0 0">Nombre del publicador<input id="pnom" type="text" maxlength="60" autocomplete="off" style="width:100%;margin-top:4px" value="${ed?esc(ed.nom):''}"></label>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><label class="who" style="flex:1;min-width:140px">Fecha de inicio<input id="pini" type="date" style="width:100%;margin-top:4px" value="${ed?ed.ini:hoyIso()}"></label>
