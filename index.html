@@ -135,7 +135,7 @@ details.row p{margin:8px 0 0}
 <script>
 /* ===== Datos base (editable desde la app) ===== */
 const KEY='terr_v0';
-const APP_VERSION='1.6.5';
+const APP_VERSION='1.6.7';
 const DATA_SCHEMA_VERSION=2;
 const DB_NAME='territorios_las_piedras_norte';
 const DB_VERSION=1;
@@ -666,11 +666,11 @@ function importarCambios(ev){
             if(validos.some(c=>Number(c.zona)!==Number(c.territorio.split('-')[0])||!/^.+\|\d+$/.test(c.blockId)||c.blockId.split('|')[0]!==c.territorio))throw new Error('El archivo contiene referencias territoriales inconsistentes. No se importó nada.');
       const known=new Set((S.cambios||[]).map(c=>c.id)),vistos=new Set(),nuevos=validos.filter(c=>{if(known.has(c.id)||vistos.has(c.id))return false;vistos.add(c.id);return true}),duplicados=validos.length-nuevos.length;
       if(!nuevos.length){S.archivosCambiosImportados=S.archivosCambiosImportados||[];S.archivosCambiosImportados.push(pkg.archivoId);save();if(msg)msg.textContent='Todos los cambios ya estaban incorporados. Se registró el archivo para evitar repetir la operación.';return}
-      const sim={};const readCurrent=k=>sim[k]||{mark:S.marks[k]||null,faces:S.faces[k]||null};let conflictos=0;
+      const sim={};const readCurrent=k=>sim[k]||{mark:S.marks[k]||null,faces:S.faces[k]||null};let conflictos=0;const confl=[];
       const repetidas=[],repIds=new Set();
       nuevos.forEach(c=>{const cur=readCurrent(c.blockId),conf=!stateEqual(cur,c.antes)&&!stateEqual(cur,c.despues);
         if(conf){ /* si la manzana ya estaba marcada (aquí o en un paquete importado antes) se avisa y NO se pisa */
-          if(cur.mark&&c.despues&&c.despues.mark){repetidas.push({c,prev:cur.mark});repIds.add(c.id)}else conflictos++;
+          if(cur.mark&&c.despues&&c.despues.mark){repetidas.push({c,prev:cur.mark});repIds.add(c.id)}else{conflictos++;confl.push({c,cur})}
         }else sim[c.blockId]=jsonClone(c.despues)});
       const autor=c=>{const d=c.despues||{},m=d.mark||(d.faces&&d.faces[Object.keys(d.faces)[0]])||null;if(!m)return null;
         const dev=(S.dispositivos&&S.dispositivos[c.deviceId]&&S.dispositivos[c.deviceId].n)||((pkg.origen&&pkg.origen.deviceId===c.deviceId)?pkg.origen.nombre:'')||'',
@@ -685,7 +685,10 @@ function importarCambios(ev){
       const resumen=`Archivo: ${f.name}\nZona: ${pkg.zona}\n`+(lineasAutor?`\n${lineasAutor}\n`:'')+`\nCambios nuevos: ${nuevos.length-repetidas.length}\nDuplicados que se omitirán: ${duplicados}\nConflictos detectados: ${conflictos}`+(repetidas.length?`\n\n⚠ ${repetidas.length===1?'Una manzana ya estaba marcada':repetidas.length+' manzanas ya estaban marcadas'} y NO se va a pisar:\n${lineasRep}`:'')+`\n\n¿Querés incorporar los cambios sin conflicto?`;
       let aplicarConflictos=false;
       if(!confirm(resumen))return;
-      if(conflictos)aplicarConflictos=confirm('ATENCIÓN: hay '+conflictos+' conflictos: el estado local de algunas manzanas no coincide con el estado anterior incluido en el archivo.\n\nSi aceptás, el estado recibido reemplazará esos estados locales. Si cancelás, esos cambios conflictivos quedarán fuera de esta importación y podrás conservar tus datos actuales.\n\n¿Aplicar también los conflictos?');
+      if(conflictos){
+        const dEst=x=>{x=x||{};if(x.mark)return 'marcada por '+(x.mark.c||'alguien');const f=x.faces?Object.keys(x.faces):[];return f.length?'con caras sueltas ('+f.join(', ')+')':'sin marcar'};
+        const lineasConf=confl.slice(0,6).map(x=>'• '+nomMz(x.c.blockId)+': en este teléfono está '+dEst(x.cur)+'; el archivo trae '+dEst(x.c.despues)).join('\n')+(confl.length>6?'\n• y '+(confl.length-6)+' más':'');
+        aplicarConflictos=confirm('ATENCIÓN: '+(conflictos===1?'una manzana está':conflictos+' manzanas están')+' distinta(s) en este teléfono porque alguien las cambió antes de que llegara este archivo:\n'+lineasConf+'\n\nAceptar: queda lo que trae el archivo.\nCancelar: queda lo de este teléfono y esos cambios NO se incorporan (podés importar el archivo de nuevo más tarde).\n\n¿Aplicar también estas manzanas?')}
       const applied=[],skipped=[];let histDelta={};
       for(const c of nuevos){if(repIds.has(c.id))continue;const k=c.blockId,cur={mark:S.marks[k]||null,faces:S.faces[k]||null},conf=!stateEqual(cur,c.antes)&&!stateEqual(cur,c.despues);
         if(conf&&!aplicarConflictos){skipped.push(c);continue}
@@ -711,6 +714,18 @@ const CAMPOS_DISTRIBUCION=[
   'marks','faces','hist','vis','cerr','reg','anc','punto','calles','hz','hzv','pin',
   'cond','over','zover','tover','extra','quit','roster','horario','pers'
 ];
+function bloqueOk(k){const i=k.lastIndexOf('|'),t=k.slice(0,i),n=+k.slice(i+1);let T=null;try{T=terrOf(t)}catch(e){}return !!T&&Number.isInteger(n)&&n>=0&&n<T.ms.length&&usa(t,n)}
+/* Marcas de este teléfono cuyo último cambio el administrador todavía no recibió: la actualización general no las pisa. */
+function marcasSinRecibir(datos,conocidos){
+  const ult={},out={};
+  (Array.isArray(S.cambios)?S.cambios:[]).forEach(c=>{if(!c||typeof c.blockId!=='string')return;const q=ult[c.blockId];if(!q||String(c.fecha)>=String(q.fecha))ult[c.blockId]=c});
+  Object.keys(ult).forEach(k=>{
+    if(conocidos.has(ult[k].id))return;
+    if(!bloqueOk(k))return;
+    const loc={mark:S.marks[k]?jsonClone(S.marks[k]):null,faces:S.faces[k]?jsonClone(S.faces[k]):null},
+      pk={mark:(datos.marks&&datos.marks[k])||null,faces:(datos.faces&&datos.faces[k])||null};
+    if(!stateEqual(loc,pk))out[k]=loc});
+  return out}
 async function exportarDistribucion(){
   const p=S.perfil||{};
   if(!await guardadoOkOPregunta('generar la actualización general'))return;
@@ -720,6 +735,7 @@ async function exportarDistribucion(){
     formato:'territorios-las-piedras-norte',version:1,appVersion:APP_VERSION,tipo:'actualizacion-general',
     archivoId:(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'dist-'+Date.now().toString(36),
     exportado:new Date().toISOString(),origen:{deviceId:DEVICE_ID,rol:p.rol},
+    conocidos:(Array.isArray(S.cambios)?S.cambios:[]).map(c=>c&&c.id).filter(x=>typeof x==='string'),
     incluye:['territorios personales','mapas y datos territoriales','estado de manzanas','historial','calendario mensual de salidas'],
     datos
   };
@@ -756,14 +772,16 @@ function importarDistribucion(ev){
       if(!datosCompartidosOk(pkg.datos))throw new Error('La actualización contiene datos con formato inválido. No se modificó este dispositivo.');
       S.distribucionesImportadas=S.distribucionesImportadas||[];
       if(S.distribucionesImportadas.includes(pkg.archivoId)){if(msg)msg.textContent='Esta actualización ya fue importada en este teléfono.';return}
+      const conocidos=Array.isArray(pkg.conocidos)?new Set(pkg.conocidos):null;
       const pendientes=cambiosPendientes();
-      if(pendientes.length){
+      if(!conocidos&&pendientes.length){
         const aviso='Este teléfono tiene '+pendientes.length+' cambio(s) territorial(es) todavía no enviados. Una actualización general reemplaza el estado compartido de las manzanas y podría dejar esos cambios fuera de la vista.\n\nPrimero exportá y enviá tus cambios al administrador, y luego importá la actualización. No se modificó ningún dato.';
         if(msg)msg.textContent=aviso.replace(/\n+/g,' ');alert(aviso);return;
       }
       {const av=avisoVersion(pkg);if(av&&!confirm(av))return}
+      const guardar=conocidos?marcasSinRecibir(pkg.datos,conocidos):{},nGuardar=Object.keys(guardar).length;
       const resumen='Actualización enviada por un administrador\nFecha: '+(pkg.exportado||'no indicada')+
-        '\n\nSe actualizarán: territorios personales, mapas/datos territoriales, marcas de manzanas, historial y calendario mensual de salidas.\n\nSe conservarán: perfil de este teléfono, preferencias locales, identificador del dispositivo y registros locales de intercambio.\n\n¿Querés continuar?';
+        '\n\nSe actualizarán: territorios personales, mapas/datos territoriales, marcas de manzanas, historial y calendario mensual de salidas.\n\nSe conservarán: perfil de este teléfono, preferencias locales, identificador del dispositivo y registros locales de intercambio.'+(nGuardar?'\n\nAdemás se conservan '+nGuardar+(nGuardar===1?' manzana':' manzanas')+' de este teléfono que el administrador todavía no recibió. Enviale tus cambios para que las tenga.':'')+'\n\n¿Querés continuar?';
       if(!confirm(resumen))return;
       if(!(await respaldoPreventivo())){if(msg)msg.textContent='No se aplicó la actualización: primero guardá y verificá el respaldo preventivo.';return}
       // Aplicar solo los campos compartidos. No sustituir S completo ni el perfil local.
@@ -773,6 +791,18 @@ function importarDistribucion(ev){
         else if(k!=='roster'&&k!=='horario'&&k!=='pers'&&k!=='hz')delete S[k]; /* un paquete sin estos datos no borra lo local */
       });
       S.hz=unirHistorial(hzLocal,S.hz);
+      if(nGuardar){const tocados=new Set();
+        Object.keys(guardar).forEach(k=>{const g=guardar[k],t=k.slice(0,k.lastIndexOf('|')),pm=(pkg.datos.marks&&pkg.datos.marks[k])?1:0;
+          S.hist[t]=Math.max(0,(S.hist[t]||0)+(g.mark?1:0)-pm);
+          if(g.mark)S.marks[k]=g.mark;else delete S.marks[k];
+          if(g.faces&&Object.keys(g.faces).length)S.faces[k]=g.faces;else delete S.faces[k];
+          tocados.add(t)});
+        tocados.forEach(t=>{const T=terrOf(t),z=zDe(t);if(!T)return;sinCierre(t);
+          if(activas(T).every(i=>S.marks[mzId(t,i)]))conCierre(t,T,z,mzId(t,activas(T).slice(-1)[0]));
+          hSync(t)});
+        visSync()}
+      /* lo que el administrador no conoce vuelve a quedar pendiente de envío (último mes) */
+      if(conocidos){const lim=Date.now()-30*864e5;(Array.isArray(S.cambios)?S.cambios:[]).forEach(c=>{if(c&&!conocidos.has(c.id)&&Date.parse(c.fecha)>=lim&&bloqueOk(String(c.blockId))){c.exportado=false;if(c.recibido)c.forwardPending=true;delete c.ultimaExportacion}})}
       S.pers=persLista();
       S.distribucionesImportadas.push(pkg.archivoId);
       // La fotografía territorial importada pasa a ser la nueva base local de comparación.
@@ -781,7 +811,7 @@ function importarDistribucion(ev){
       render();
       const m=document.getElementById('distribucionMsg');
       if(m)m.textContent='Actualización general incorporada correctamente. Se conservaron el perfil y los datos locales no incluidos.';
-      alert('Actualización general incorporada. El calendario, los mapas, las marcas y el historial ya reflejan los datos enviados por un administrador.');
+      alert((nGuardar?'Se conservaron '+nGuardar+(nGuardar===1?' manzana marcada':' manzanas marcadas')+' en este teléfono que el administrador todavía no tenía. Exportá tus cambios y enviáselos.\n\n':'')+'Actualización general incorporada. El calendario, los mapas, las marcas y el historial ya reflejan los datos enviados por un administrador.');
     }catch(e){if(msg)msg.textContent=e.message||'No se pudo leer el archivo seleccionado.'}
     finally{if(ev.target)ev.target.value=''}
   };
@@ -998,8 +1028,17 @@ function historial(){return `<button class="back" onclick="go(HB)">← ${HB==='m
   ${tablaZonasHtml()}
   ${puedeDescargar()?`<div class="bar" style="margin:0 0 14px"><button class="b p" onclick="pdfTodo()">⬇ Descargar todos los meses (PDF)</button></div>
   ${descMesesHtml()}`:'<p class="usage-note">La planilla es solo de lectura. La descarga en PDF es para los administradores.</p>'}`}
-function limpiar(){let c=0;visSync();for(const t in S.cerr){const o=cicloZona(zDe(t));
-  if(o&&o.k!==S.cerr[t]){hSello(t);Object.keys(S.marks).filter(k=>k.startsWith(t+'|')).forEach(k=>{if(S.vis[k])S.vis[k].s=1;delete S.marks[k]});Object.keys(S.faces).filter(k=>k.startsWith(t+'|')).forEach(k=>delete S.faces[k]);delete S.cerr[t];c=1}}
+/* La zona se reinicia ENTERA: solo cuando todos sus territorios están terminados y empieza otra salida de esa zona. Mientras falte alguno, las marcas se conservan. */
+function limpiar(){let c=0;visSync();
+  for(let z=1;z<=ZONAS.length;z++){const TS=TERR(z);
+    if(!TS.length||!TS.every(T=>{const a=activas(T);return a.length&&a.every(i=>S.marks[mzId(T.t,i)])}))continue;
+    const o=cicloZona(z);if(!o)continue;
+    const fin=Math.max(...TS.flatMap(T=>activas(T).map(i=>S.marks[mzId(T.t,i)].t||0)));
+    if(+o.f<=fin)continue; /* todavía no empezó otra salida después de terminar la zona */
+    TS.forEach(T=>{const t=T.t;hSello(t);
+      Object.keys(S.marks).filter(k=>k.startsWith(t+'|')).forEach(k=>{if(S.vis[k])S.vis[k].s=1;delete S.marks[k]});
+      Object.keys(S.faces).filter(k=>k.startsWith(t+'|')).forEach(k=>delete S.faces[k]);
+      delete S.cerr[t]});c=1}
   if(c){lastTerrSnapshot=territorySnapshot();save()} /* el reinicio automático no es un cambio del usuario: no se envía ni altera el historial de otros teléfonos */}
 function geo(z,n,m){const la=-34.7250-Math.floor(n/4)*.0044,ln=-56.2300+(n%4)*.0044+(z-1)*.026,
   a=la-Math.floor(m/2)*.0019,b=ln+(m%2)*.0019;return[[a,b],[a,b+.0016],[a-.0016,b+.0016],[a-.0016,b]]}
@@ -1471,7 +1510,7 @@ const AYUDA=[
  ['📊 El recuadro de la zona','Arriba dice cuántas manzanas de la zona están terminadas. Debajo se agrupan por número: ✅ terminados, 🟡 en proceso (al menos una manzana o cara hecha) y ⚪ sin hacer. Tocá un número para abrir ese territorio. También muestra la última salida y quién condujo.'],
  ['📉 Menos trabajados históricos','En el recuadro de la zona figuran los 3 territorios que menos se hicieron desde que se usa la app, contando manzanas hechas en relación con las manzanas que tiene cada uno. No es lo mismo que «sin hacer»: esto no se borra cuando un territorio se reinicia. Al principio dice que no hay historial.'],
  ['📈 Estadísticas','En Más → Estadísticas ves el porcentaje de manzanas cubiertas y dos listas de los territorios menos trabajados: los 3 globales y los 3 de cada zona. Se ordenan por la fecha de su última predicación registrada; los territorios sin ningún registro no entran en las listas.'],
- ['✅ Cuando se termina un territorio','Al marcar la última manzana, el territorio queda terminado y la fecha y hora de comienzo y de fin pasan solas al «Historial de actividad» (en Más → Actividad). Se reinicia solo cuando vuelve a tocar esa zona.'],
+ ['✅ Cuando se termina un territorio','Al marcar la última manzana, el territorio queda terminado y la fecha y hora de comienzo y de fin pasan solas al «Historial de actividad» (en Más → Actividad). Los territorios no se reinician de a uno: cuando están terminados todos los de la zona, la zona entera se reinicia sola al empezar su próxima salida. Mientras falte alguno, las marcas se conservan.'],
  ['🕘 Historial de actividad','En «Más» → «Actividad» hay una tabla con un renglón por zona: inicio, finalización y barra de avance. Nadie la edita a mano. Cuando una zona vuelve a empezar, se agrega una fecha nueva debajo y las anteriores se conservan. Solo los administradores pueden descargarla en PDF, con «Descargar todos los meses» o mes por mes.'],
  ['📱 Dónde se guardan tus datos','Lo que marcás se guarda solo en este celular; la app no sincroniza automáticamente con los otros teléfonos. Los datos se comparten mediante archivos, siguiendo el circuito de respaldos que se explica más abajo. Si borrás los datos del navegador o cambiás de celular, se pierden: por eso conviene hacer respaldos seguido.'],
  ['👤 Mi perfil y dispositivo','En Más → Mi perfil elegí tu función y tu zona: conductor / integrante, administrador secundario o administrador principal. Los dos administradores tienen los mismos permisos. Sirve para organizar la app (por ejemplo, qué botones ves en Intercambio territorial); no es una contraseña ni una protección de seguridad.'],
